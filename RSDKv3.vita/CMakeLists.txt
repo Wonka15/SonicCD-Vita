@@ -31,10 +31,10 @@ set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 file(STRINGS ${ROOT}/CMakeLists.txt DECOMP_VERSION_LINE REGEX "set\\(DECOMP_VERSION")
 string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" DECOMP_VERSION "${DECOMP_VERSION_LINE}")
 
-file(GLOB ENGINE_SOURCES ${ROOT}/RSDKv3/*.cpp)
+file(GLOB ENGINE_SOURCES ${ROOT}/RSDKv3/*.cpp ${ROOT}/dependencies/all/tinyxml2/tinyxml2.cpp)
 add_executable(${PROJECT_NAME} ${ENGINE_SOURCES} ${ROOT}/dependencies/all/theoraplay/theoraplay.c)
 
-target_include_directories(${PROJECT_NAME} PRIVATE ${ROOT}/RSDKv3 ${ROOT}/dependencies/all/theoraplay)
+target_include_directories(${PROJECT_NAME} PRIVATE ${ROOT}/RSDKv3 ${ROOT}/dependencies/all/theoraplay ${ROOT}/dependencies/all/tinyxml2)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   RETRO_USE_SDL2=1
   RETRO_USING_OPENGL=0
@@ -51,7 +51,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
 target_link_directories(${PROJECT_NAME} PRIVATE ${SDL2_STATIC_LIBRARY_DIRS})
 target_link_libraries(${PROJECT_NAME}
-  tinyxml2 ${SDL2_STATIC_LIBRARIES}
+  ${SDL2_STATIC_LIBRARIES}
   theoradec vorbisfile vorbis ogg
   SceGxm_stub SceDisplay_stub SceCtrl_stub SceAppMgr_stub SceAppUtil_stub SceAudio_stub SceAudioIn_stub
   SceSysmodule_stub SceIofilemgr_stub SceCommonDialog_stub SceTouch_stub SceHid_stub SceMotion_stub
