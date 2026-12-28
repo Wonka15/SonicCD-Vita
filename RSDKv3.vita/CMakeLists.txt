@@ -1,10 +1,10 @@
-## This file is a quick tutorial on writing CMakeLists for targeting the Vita
+# 🟢 HOW IT WORKS: builds SonicCD.vpk for the PS Vita. This version does not use OpenGL (or vitaGL): the CPU draws the
+# picture and SDL2 shows it through GXM, the Vita's own graphics system. See RSDKv3/FastScreen.cpp.
+# 🔴 DEBUG: the game files are NOT in the VPK, and must never be added. Players bring their own Data.rsdk.
+#
+#   cd RSDKv3.vita && cmake -B build && cmake --build build
 cmake_minimum_required(VERSION 3.10)
 
-## This includes the Vita toolchain, must go before project definition
-# It is a convenience so you do not have to type
-# -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake for cmake. It is
-# highly recommended that you include this block for all projects.
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   if(DEFINED ENV{VITASDK})
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "toolchain file")
@@ -13,105 +13,55 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   endif()
 endif()
 
-## Define project parameters here
-# Name of the project
-project(RSDKv3)
-# This line adds Vita helper macros, must go after project definition in order
-# to build Vita specific artifacts (self/vpk).
+project(SonicCD C CXX)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
-## Configuration options for this app
-# Display name (under bubble in LiveArea)
+# 🟣 BEGINNER TIP: raise the version for every new VPK, so the Vita offers it as an update. Always 00.00 style.
 set(VITA_APP_NAME "Sonic CD")
-# Unique ID must be exactly 9 characters. Recommended: XXXXYYYYY where X =
-# unique string of developer and Y = a unique number for this app
-set(VITA_TITLEID  "RSDK00001")
-# Optional version string to show in LiveArea's more info screen
-set(VITA_VERSION  "1.3.3")
+set(VITA_TITLEID  "WNKS00001")
+set(VITA_VERSION  "01.00")
+# ATTRIBUTE2=12 lets the game use more memory.
+set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1 -d ATTRIBUTE2=12")
 
-## Flags and includes for building
-# Note that we make sure not to overwrite previous flags
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O3 -fsigned-char -fno-lto")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -O3 -fsigned-char -fno-lto -fno-rtti -fno-exceptions")
-# Optional. You can specify more param.sfo flags this way.
-set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
+# The engine's license says ready-made builds must have the Sonic Origins Plus content switched off.
+option(RETRO_DISABLE_PLUS "Disable Plus. Must stay ON for any build you share." ON)
+option(RETRO_MOD_LOADER "Load mods from ux0:data/SonicCD/mods" ON)
 
-# Add any additional include paths here
-include_directories(
-  ../dependencies/all/theoraplay
-  ../dependencies/all/tinyxml2
-  /home/user/vitasdk/arm-vita-eabi/include
+set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
+file(STRINGS ${ROOT}/CMakeLists.txt DECOMP_VERSION_LINE REGEX "set\\(DECOMP_VERSION")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" DECOMP_VERSION "${DECOMP_VERSION_LINE}")
+
+file(GLOB ENGINE_SOURCES ${ROOT}/RSDKv3/*.cpp)
+add_executable(${PROJECT_NAME} ${ENGINE_SOURCES} ${ROOT}/dependencies/all/theoraplay/theoraplay.c)
+
+target_include_directories(${PROJECT_NAME} PRIVATE ${ROOT}/RSDKv3 ${ROOT}/dependencies/all/theoraplay)
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+  RETRO_USE_SDL2=1
+  RETRO_USING_OPENGL=0
+  RETRO_USE_MOD_LOADER=$<BOOL:${RETRO_MOD_LOADER}>
+  RETRO_DISABLE_PLUS=$<BOOL:${RETRO_DISABLE_PLUS}>
+  RSDK_AUTOBUILD=$<BOOL:${RETRO_DISABLE_PLUS}>
+  DECOMP_VERSION="${DECOMP_VERSION}"
 )
+target_compile_options(${PROJECT_NAME} PRIVATE
+  -O3 -fsigned-char -fno-strict-aliasing -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -w
+  $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17 -fpermissive>)
 
-# Add any additional library paths here
-# ${CMAKE_CURRENT_BINARY_DIR} lets you use any library currently being built
-link_directories(
-  ${CMAKE_CURRENT_BINARY_DIR}
-)
-
-## Build and link
-# Add all the files needed to compile here
-add_executable(${PROJECT_NAME}
-    ../dependencies/all/theoraplay/theoraplay.c
-    ../RSDKv3/Animation.cpp
-    ../RSDKv3/Audio.cpp
-    ../RSDKv3/Collision.cpp
-    ../RSDKv3/Debug.cpp
-    ../RSDKv3/Drawing.cpp
-    ../RSDKv3/Ini.cpp
-    ../RSDKv3/Input.cpp
-    ../RSDKv3/Math.cpp
-    ../RSDKv3/ModAPI.cpp
-    ../RSDKv3/Object.cpp
-    ../RSDKv3/Palette.cpp
-    ../RSDKv3/Player.cpp
-    ../RSDKv3/Reader.cpp
-    ../RSDKv3/RetroEngine.cpp
-    ../RSDKv3/Scene.cpp
-    ../RSDKv3/Scene3D.cpp
-    ../RSDKv3/Script.cpp
-    ../RSDKv3/Sprite.cpp
-    ../RSDKv3/String.cpp
-    ../RSDKv3/Text.cpp
-    ../RSDKv3/Userdata.cpp
-    ../RSDKv3/Video.cpp
-    ../RSDKv3/main.cpp
-)
-
-# Library to link to (drop the -l prefix). This will mostly be stubs.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL2 REQUIRED sdl2)
+target_link_directories(${PROJECT_NAME} PRIVATE ${SDL2_STATIC_LIBRARY_DIRS})
 target_link_libraries(${PROJECT_NAME}
-  SDL2
-  vita2d
-  vorbisfile
-  vorbis
-  ogg
-  theora
-  glew
-  tinyxml2
-  pthread
-  SceDisplay_stub
-  SceAudio_stub
-  SceCtrl_stub
-  SceSysmodule_stub
-  SceGxm_stub
-  SceCommonDialog_stub
-  SceAppMgr_stub
-  SceTouch_stub
-  SceHid_stub
-  SceAudio_stub
-  SceMotion_stub
-  m
+  tinyxml2 ${SDL2_STATIC_LIBRARIES}
+  theoradec vorbisfile vorbis ogg
+  SceGxm_stub SceDisplay_stub SceCtrl_stub SceAppMgr_stub SceAppUtil_stub SceAudio_stub SceAudioIn_stub
+  SceSysmodule_stub SceIofilemgr_stub SceCommonDialog_stub SceTouch_stub SceHid_stub SceMotion_stub
+  ScePower_stub SceProcessmgr_stub pthread m
 )
 
-## Create Vita files
-vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME})
-# The FILE directive lets you add additional files to the VPK, the syntax is
-# FILE src_path dst_path_in_vpk. In this case, we add the LiveArea paths.
+vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE)
 vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME ${VITA_APP_NAME}
-  # FILE sce_sys/icon0.png sce_sys/icon0.png
-  # FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
-  # FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
-  FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+  FILE ${CMAKE_CURRENT_SOURCE_DIR}/sce_sys sce_sys
+  FILE ${ROOT}/LICENSE.md LICENSE.md
 )

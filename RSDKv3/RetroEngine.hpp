@@ -91,7 +91,7 @@ typedef unsigned int uint;
 
 #if RETRO_PLATFORM == RETRO_VITA
 #define BASE_PATH            "ux0:data/SonicCD/"
-#define DEFAULT_SCREEN_XSIZE 480
+#define DEFAULT_SCREEN_XSIZE 424 // 424 x 240 has the same shape as the Vita screen (960 x 544).
 #define DEFAULT_FULLSCREEN   true
 #elif RETRO_PLATFORM == RETRO_UWP
 #define BASE_PATH            ""
@@ -131,6 +131,12 @@ typedef unsigned int uint;
 #define RETRO_GAMEPLATFORM (UAP_GetRetroGamePlatform())
 #else
 #define RETRO_GAMEPLATFORM (RETRO_STANDARD)
+#endif
+
+// 🟢 HOW IT WORKS: the PS Vita version never uses OpenGL. FastScreen.cpp shows the picture through GXM instead.
+#if RETRO_PLATFORM == RETRO_VITA
+#undef RETRO_USING_OPENGL
+#define RETRO_USING_OPENGL (0)
 #endif
 
 #ifndef RETRO_USING_OPENGL
@@ -188,6 +194,11 @@ typedef unsigned int uint;
 #else
 #include <GL/glew.h>
 #endif
+#endif
+
+// Show the picture with FastScreen.cpp. Any SDL2 build without OpenGL can use it. Only the Vita does by default.
+#ifndef RETRO_USE_FASTSCREEN
+#define RETRO_USE_FASTSCREEN (RETRO_PLATFORM == RETRO_VITA)
 #endif
 
 #define RETRO_USE_HAPTICS (1)
@@ -409,6 +420,7 @@ extern byte renderType;
 #include "Video.hpp"
 #include "Userdata.hpp"
 #include "Debug.hpp"
+#include "FastScreen.hpp"
 #include "ModAPI.hpp"
 
 class RetroEngine

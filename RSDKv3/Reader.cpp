@@ -164,6 +164,12 @@ bool LoadFile(const char *filePath, FileInfo *fileInfo)
         sprintf(pathBuf, "%s/%s", gamePath, filePathBuf);
         sprintf(filePathBuf, "%s", pathBuf);
     }
+#elif RETRO_PLATFORM == RETRO_VITA
+    if (addPath) {
+        char pathBuf[0x100];
+        sprintf(pathBuf, "%s%s", gamePath, filePathBuf);
+        sprintf(filePathBuf, "%s", pathBuf);
+    }
 #endif
 
     StrCopy(fileInfo->fileName, "");

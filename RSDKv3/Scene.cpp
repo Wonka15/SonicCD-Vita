@@ -183,7 +183,7 @@ void ProcessStage(void)
             stageMinutes      = 0;
             Engine.frameCount = 0;
             stageMode         = STAGEMODE_NORMAL;
-#if RETRO_USE_MOD_LOADER
+#if RETRO_USE_MOD_LOADER && RETRO_PLATFORM != RETRO_VITA // Reading every mod folder again is slow on a memory card.
             for (int m = 0; m < modList.size(); ++m) ScanModFolder(&modList[m]);
 #endif
             ResetBackgroundSettings();
@@ -267,7 +267,9 @@ void ProcessStage(void)
             }
 
             // Update
+            SpeedBegin(SPEED_GAME);
             ProcessObjects();
+            SpeedEnd(SPEED_GAME);
 
             if (cameraTarget > -1) {
                 if (cameraEnabled == 1) {
@@ -285,7 +287,9 @@ void ProcessStage(void)
                 }
             }
 
+            SpeedBegin(SPEED_DRAW);
             DrawStageGFX();
+            SpeedEnd(SPEED_DRAW);
             break;
 
         case STAGEMODE_PAUSED:

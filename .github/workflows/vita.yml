@@ -1,0 +1,44 @@
+# 🟢 HOW IT WORKS: builds SonicCD.vpk on every push. Download it from the run's page, under Artifacts.
+# It also checks that no OpenGL and no game files got into the package.
+name: PS Vita (no OpenGL)
+on:
+  push:
+    branches: [vita-gxm]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vita:
+    runs-on: ubuntu-24.04
+    env:
+      VITASDK: /usr/local/vitasdk
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Vita developer tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake make pkg-config libarchive-tools fakeroot xz-utils
+          echo "$VITASDK/bin" >> "$GITHUB_PATH"
+          sudo chown "$USER" /usr/local
+          git clone -q --depth 1 https://github.com/vitasdk/vdpm "$RUNNER_TEMP/vdpm"
+          cd "$RUNNER_TEMP/vdpm"
+          ./bootstrap-vitasdk.sh --install-dir "$VITASDK"
+          export PATH="$VITASDK/bin:$PATH"
+          yes | ./vdpm sdl2 libogg libvorbis libtheora TinyXML2 zlib
+      - name: Build the VPK
+        run: |
+          cd RSDKv3.vita
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+      - name: Check the package
+        run: |
+          cd RSDKv3.vita/build
+          unzip -l SonicCD.vpk
+          if unzip -l SonicCD.vpk | grep -iE "\.rsdk|\.ogv|\.ogg|\.wav|Data/"; then echo "Game files must not be in here"; exit 1; fi
+          if arm-vita-eabi-nm -C SonicCD | grep -iE " (vgl[A-Z]|gl(Begin|Bind|Draw|Clear|Tex|Create|Gen)[A-Z]?|shark_|sceShaccCg)"; then echo "OpenGL got in"; exit 1; fi
+          arm-vita-eabi-nm -C SonicCD | grep -E "ShowFastScreen|VITA_GXM_RenderPresent"
+          sha256sum SonicCD.vpk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SonicCD-vpk
+          path: RSDKv3.vita/build/SonicCD.vpk

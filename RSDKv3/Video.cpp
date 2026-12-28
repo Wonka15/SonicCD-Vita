@@ -121,6 +121,12 @@ void PlayVideoFile(char *filePath)
         while (!videoVidData) {
             if (!videoVidData)
                 videoVidData = THEORAPLAY_getVideo(videoDecoder);
+            if (!videoVidData) {
+                // A damaged video used to hang the game here forever.
+                if (!THEORAPLAY_isDecoding(videoDecoder))
+                    break;
+                SDL_Delay(1);
+            }
         }
         if (!videoVidData) {
             PrintLog("Video Error!");

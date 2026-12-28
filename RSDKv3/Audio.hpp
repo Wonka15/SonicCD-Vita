@@ -9,7 +9,13 @@
 #include "SDL.h"
 #endif
 
-#if RETRO_USING_SDL1 || RETRO_USING_SDL2
+#if RETRO_USING_SDL2
+
+extern SDL_AudioDeviceID audioDevice;
+#define LockAudioDevice()   SDL_LockAudioDevice(audioDevice)
+#define UnlockAudioDevice() SDL_UnlockAudioDevice(audioDevice)
+
+#elif RETRO_USING_SDL1
 
 #define LockAudioDevice()   SDL_LockAudio()
 #define UnlockAudioDevice() SDL_UnlockAudio()
@@ -150,11 +156,16 @@ void SetSfxName(const char *sfxName, int sfxID, bool global);
 void LoadMusic();
 void SetMusicTrack(char *filePath, byte trackID, bool loop, uint loopPoint);
 bool PlayMusic(int track);
+#if RETRO_PLATFORM == RETRO_VITA
+extern volatile bool musicLoadPaused;
+void StopMusic();
+#else
 inline void StopMusic()
 {
     musicStatus = MUSIC_STOPPED;
     FreeMusInfo();
 }
+#endif
 
 void LoadSfx(char *filePath, byte sfxID);
 void PlaySfx(int sfx, bool loop);
@@ -180,6 +191,20 @@ inline void SetMusicVolume(int volume)
 
 inline bool PauseSound()
 {
+#if RETRO_PLATFORM == RETRO_VITA
+    bool paused = false;
+    LockAudioDevice();
+    if (musicStatus == MUSIC_LOADING) {
+        musicLoadPaused = true;
+        paused          = true;
+    }
+    else if (musicStatus == MUSIC_PLAYING) {
+        musicStatus = MUSIC_PAUSED;
+        paused      = true;
+    }
+    UnlockAudioDevice();
+    return paused;
+#endif
     if (musicStatus == MUSIC_PLAYING) {
         musicStatus = MUSIC_PAUSED;
         return true;
@@ -189,6 +214,14 @@ inline bool PauseSound()
 
 inline void ResumeSound()
 {
+#if RETRO_PLATFORM == RETRO_VITA
+    LockAudioDevice();
+    musicLoadPaused = false;
+    if (musicStatus == MUSIC_PAUSED)
+        musicStatus = MUSIC_PLAYING;
+    UnlockAudioDevice();
+    return;
+#endif
     if (musicStatus == MUSIC_PAUSED)
         musicStatus = MUSIC_PLAYING;
 }

@@ -2,6 +2,10 @@
 #include <cmath>
 #include <iostream>
 #include <thread>
+#if RETRO_PLATFORM == RETRO_VITA
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/cpu.h>
+#endif
 
 int globalSFXCount = 0;
 int stageSFXCount  = 0;
@@ -32,13 +36,17 @@ int currentMusicTrack = -1;
 SDL_AudioSpec audioDeviceFormat;
 
 #if RETRO_USING_SDL2
-SDL_AudioDeviceID audioDevice;
+SDL_AudioDeviceID audioDevice = 0;
 SDL_AudioStream *ogv_stream;
 #endif
 
 #define AUDIO_FREQUENCY (44100)
 #define AUDIO_FORMAT    (AUDIO_S16SYS) /**< Signed 16-bit samples */
-#define AUDIO_SAMPLES   (0x800)
+#if RETRO_PLATFORM == RETRO_VITA
+#define AUDIO_SAMPLES (0x200)
+#else
+#define AUDIO_SAMPLES (0x800)
+#endif
 #define AUDIO_CHANNELS  (2)
 
 #define ADJUST_VOLUME(s, v) (s = (s * v) / MAX_VOLUME)
@@ -320,9 +328,22 @@ void ProcessMusicStream(Sint32 *stream, size_t bytes_wanted)
     }
 }
 
+#if RETRO_PLATFORM == RETRO_VITA
+#define OGV_AUDIO_PREBUFFER (0x2000)
+static bool ogvAudioPrimed = false;
+#endif
+
 void ProcessAudioPlayback(void *userdata, Uint8 *stream, int len)
 {
     (void)userdata; // Unused
+
+#if RETRO_PLATFORM == RETRO_VITA
+    static bool audioThreadPinned = false;
+    if (!audioThreadPinned) {
+        sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_2);
+        audioThreadPinned = true;
+    }
+#endif
 
     if (!audioEnabled)
         return;
@@ -357,11 +378,29 @@ void ProcessAudioPlayback(void *userdata, Uint8 *stream, int len)
             // If we need more samples, assume we've reached the end of the file,
             // and flush the audio stream so we can get more. If we were wrong, and
             // there's still more file left, then there will be a gap in the audio. Sorry.
+#if RETRO_PLATFORM == RETRO_VITA
+            bool videoDecoding = THEORAPLAY_isDecoding(videoDecoder);
+            int available      = SDL_AudioStreamAvailable(ogv_stream);
+            if (!videoDecoding) {
+                if (available < (int)bytes_to_do)
+                    SDL_AudioStreamFlush(ogv_stream);
+                ogvAudioPrimed = true;
+            }
+            else if (!ogvAudioPrimed && available >= OGV_AUDIO_PREBUFFER) {
+                ogvAudioPrimed = true;
+            }
+            else if (ogvAudioPrimed && available < (int)bytes_to_do) {
+                ogvAudioPrimed = false;
+            }
+
+            int get = ogvAudioPrimed ? SDL_AudioStreamGet(ogv_stream, buffer, (int)bytes_to_do) : 0;
+#else
             if (SDL_AudioStreamAvailable(ogv_stream) < bytes_to_do)
                 SDL_AudioStreamFlush(ogv_stream);
 
             // Fetch the converted audio data, which is ready for mixing.
             int get = SDL_AudioStreamGet(ogv_stream, buffer, (int)bytes_to_do);
+#endif
 
             // Mix the converted audio data into the final output
             if (get != -1)
@@ -369,6 +408,9 @@ void ProcessAudioPlayback(void *userdata, Uint8 *stream, int len)
         }
         else {
             SDL_AudioStreamClear(ogv_stream); // Prevent leftover audio from playing at the start of the next video
+#if RETRO_PLATFORM == RETRO_VITA
+            ogvAudioPrimed = false;
+#endif
         }
 #endif
 
@@ -638,6 +680,241 @@ void SetMusicTrack(char *filePath, byte trackID, bool loop, uint loopPoint)
     track->loopPoint = loopPoint;
     UnlockAudioDevice();
 }
+#if RETRO_PLATFORM == RETRO_VITA
+volatile int musicGeneration = 0;
+volatile bool musicLoadPaused = false;
+
+struct MusicLoadRequest {
+    char path[0x400];
+    bool encrypted;
+    int offset;
+    int size;
+    byte eStringPosA;
+    byte eStringPosB;
+    byte eStringNo;
+    byte eNybbleSwap;
+    bool loop;
+    uint loopPoint;
+    int generation;
+};
+
+static SDL_Thread *musicLoadThread = NULL;
+static SDL_sem *musicLoadSem       = NULL;
+static SDL_mutex *musicRequestLock = NULL;
+static MusicLoadRequest pendingMusicRequest;
+static bool musicRequestPending = false;
+
+static void DecryptMusicData(byte *data, int size, byte posA, byte posB, byte strNo, byte nybbleSwap)
+{
+    while (size-- > 0) {
+        byte value = *data ^ encryptionStringB[posB++] ^ strNo;
+        if (nybbleSwap)
+            value = ((value & 0xF) << 4) | (value >> 4);
+        *data++ = value ^ encryptionStringA[posA++];
+
+        if (posA <= 19 || posB <= 11) {
+            if (posA > 19) {
+                posA = 1;
+                nybbleSwap ^= 1;
+            }
+            if (posB > 11) {
+                posB = 1;
+                nybbleSwap ^= 1;
+            }
+        }
+        else {
+            ++strNo;
+            strNo &= 0x7F;
+            if (nybbleSwap) {
+                nybbleSwap = 0;
+                posA       = (strNo % 12) + 6;
+                posB       = (strNo % 5) + 4;
+            }
+            else {
+                nybbleSwap = 1;
+                posA       = (strNo % 15) + 3;
+                posB       = (strNo % 7) + 1;
+            }
+        }
+    }
+}
+
+static void ClearMusicSlot(int slot)
+{
+    if (streamInfo[slot].stream)
+        SDL_FreeAudioStream(streamInfo[slot].stream);
+    streamInfo[slot].stream = NULL;
+    ov_clear(&streamInfo[slot].vorbisFile);
+    streamInfo[slot].loaded = false;
+    if (streamFile[slot].buffer)
+        free(streamFile[slot].buffer);
+    streamFile[slot].buffer   = NULL;
+    streamFile[slot].fileSize = 0;
+    streamFile[slot].filePos  = 0;
+}
+
+static void LoadMusicAsync(const MusicLoadRequest *request)
+{
+    int slot             = (currentStreamIndex + 1) % STREAMFILE_COUNT;
+    StreamInfo *strmInfo = &streamInfo[slot];
+    StreamFile *musFile  = &streamFile[slot];
+    ClearMusicSlot(slot);
+
+    bool success = false;
+    byte *buffer = request->size > 0 ? (byte *)malloc(request->size) : NULL;
+    FILE *file   = buffer ? fopen(request->path, "rb") : NULL;
+    if (file) {
+        fseek(file, request->offset, SEEK_SET);
+        int got = (int)fread(buffer, 1, request->size, file);
+        fclose(file);
+
+        if (got == request->size) {
+            if (request->encrypted)
+                DecryptMusicData(buffer, request->size, request->eStringPosA, request->eStringPosB, request->eStringNo, request->eNybbleSwap);
+
+            musFile->buffer   = buffer;
+            musFile->fileSize = request->size;
+            musFile->filePos  = 0;
+            buffer            = NULL;
+
+            ov_callbacks callbacks;
+            callbacks.read_func  = readVorbis;
+            callbacks.seek_func  = seekVorbis;
+            callbacks.tell_func  = tellVorbis;
+            callbacks.close_func = closeVorbis;
+
+            int error = ov_open_callbacks(musFile, &strmInfo->vorbisFile, NULL, 0, callbacks);
+            if (error == 0) {
+                strmInfo->vorbBitstream = -1;
+                strmInfo->vorbisFile.vi = ov_info(&strmInfo->vorbisFile, -1);
+                strmInfo->stream        = SDL_NewAudioStream(AUDIO_S16, strmInfo->vorbisFile.vi->channels, (int)strmInfo->vorbisFile.vi->rate,
+                                                      audioDeviceFormat.format, audioDeviceFormat.channels, audioDeviceFormat.freq);
+                strmInfo->trackLoop     = request->loop;
+                strmInfo->loopPoint     = request->loopPoint;
+                strmInfo->loaded        = true;
+                success                 = strmInfo->stream != NULL;
+                if (!success)
+                    PrintLog("Failed to create stream: %s", SDL_GetError());
+            }
+            else {
+                PrintLog("Failed to load vorbis! error: %d", error);
+            }
+        }
+    }
+    if (buffer)
+        free(buffer);
+
+    LockAudioDevice();
+    if (request->generation == musicGeneration) {
+        if (success) {
+            currentStreamIndex = slot;
+            streamFilePtr      = musFile;
+            streamInfoPtr      = strmInfo;
+            musicStatus        = musicLoadPaused ? MUSIC_PAUSED : MUSIC_PLAYING;
+        }
+        else {
+            musicStatus = MUSIC_STOPPED;
+        }
+    }
+    UnlockAudioDevice();
+}
+
+static int MusicLoadThread(void *)
+{
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_1);
+    while (true) {
+        SDL_SemWait(musicLoadSem);
+
+        SDL_LockMutex(musicRequestLock);
+        bool pending = musicRequestPending;
+        static MusicLoadRequest request;
+        request             = pendingMusicRequest;
+        musicRequestPending = false;
+        SDL_UnlockMutex(musicRequestLock);
+
+        if (pending)
+            LoadMusicAsync(&request);
+    }
+    return 0;
+}
+
+static bool InitMusicLoader()
+{
+    if (musicLoadThread)
+        return true;
+    musicLoadSem     = SDL_CreateSemaphore(0);
+    musicRequestLock = SDL_CreateMutex();
+    if (musicLoadSem && musicRequestLock)
+        musicLoadThread = SDL_CreateThreadWithStackSize(MusicLoadThread, "MusicLoader", 0x40000, NULL);
+    if (!musicLoadThread)
+        PrintLog("Failed to create music loader thread: %s", SDL_GetError());
+    return musicLoadThread != NULL;
+}
+
+void StopMusic()
+{
+    LockAudioDevice();
+    ++musicGeneration;
+    musicStatus     = MUSIC_STOPPED;
+    musicLoadPaused = false;
+    UnlockAudioDevice();
+    FreeMusInfo();
+}
+
+bool PlayMusic(int track)
+{
+    if (!audioEnabled)
+        return false;
+
+    if (track < 0 || track >= TRACK_COUNT || !musicTracks[track].fileName[0] || StrComp(musicTracks[track].fileName, "Data/Music/")) {
+        StopMusic();
+        return false;
+    }
+
+    if (!InitMusicLoader()) {
+        if (musicStatus == MUSIC_LOADING)
+            return false;
+        currentMusicTrack = track;
+        musicStatus       = MUSIC_LOADING;
+        LoadMusic();
+        return true;
+    }
+
+    MusicLoadRequest request;
+    FileInfo info;
+    if (!LoadFile(musicTracks[track].fileName, &info)) {
+        StopMusic();
+        return true;
+    }
+    request.encrypted = Engine.usingDataFile && !Engine.forceFolder;
+    StrCopy(request.path, request.encrypted ? rsdkName : info.fileName);
+    request.offset      = info.readPos;
+    request.size        = info.vFileSize;
+    request.eStringPosA = info.eStringPosA;
+    request.eStringPosB = info.eStringPosB;
+    request.eStringNo   = info.eStringNo;
+    request.eNybbleSwap = info.eNybbleSwap;
+    request.loop        = musicTracks[track].trackLoop;
+    request.loopPoint   = musicTracks[track].loopPoint;
+    CloseFile();
+
+    LockAudioDevice();
+    request.generation = ++musicGeneration;
+    musicStatus        = MUSIC_LOADING;
+    musicLoadPaused    = false;
+    masterVolume       = MAX_VOLUME;
+    trackID            = track;
+    currentMusicTrack  = -1;
+    UnlockAudioDevice();
+
+    SDL_LockMutex(musicRequestLock);
+    pendingMusicRequest = request;
+    musicRequestPending = true;
+    SDL_UnlockMutex(musicRequestLock);
+    SDL_SemPost(musicLoadSem);
+    return true;
+}
+#else
 bool PlayMusic(int track)
 {
     if (!audioEnabled)
@@ -666,6 +943,7 @@ bool PlayMusic(int track)
     }
     return false;
 }
+#endif
 
 void LoadSfx(char *filePath, byte sfxID)
 {
@@ -759,8 +1037,10 @@ void SetSfxAttributes(int sfx, int loopCount, sbyte pan)
             break;
         }
     }
-    if (sfxChannel == -1)
+    if (sfxChannel == -1) {
+        UnlockAudioDevice();
         return; // wasn't found
+    }
 
     // TODO: is this right? should it play an sfx here? without this rings dont play any sfx so I assume it must be?
     ChannelInfo *sfxInfo  = &sfxChannels[sfxChannel];

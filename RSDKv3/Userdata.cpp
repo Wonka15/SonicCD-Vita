@@ -65,6 +65,18 @@ LeaderboardEntry leaderboards[LEADERBOARD_COUNT];
 #include <sys/types.h>
 #endif
 
+#if RETRO_PLATFORM == RETRO_VITA
+#include <psp2/io/stat.h>
+// 🟣 BEGINNER TIP: these are only the first-start values. After that, change them in settings.ini on the Vita.
+#define DEFAULT_VSYNC       (true)
+#define DEFAULT_SCALINGMODE (2)     // Sharp: hard edges, with even dot sizes.
+#define DEFAULT_HQMODES     (false) // The double-size special stage floor costs too much time on the Vita.
+#else
+#define DEFAULT_VSYNC       (false)
+#define DEFAULT_SCALINGMODE (0)
+#define DEFAULT_HQMODES     (true)
+#endif
+
 int controlMode              = -1;
 bool disableTouchControls    = false;
 int disableFocusPause        = 0;
@@ -282,6 +294,12 @@ void InitUserdata()
 {
     // userdata files are loaded from this directory
     sprintf(gamePath, "%s", BASE_PATH);
+#if RETRO_PLATFORM == RETRO_VITA
+    // Make the game's folder on the first start, so players can see where Data.rsdk goes.
+    sceIoMkdir("ux0:data", 0777);
+    sceIoMkdir("ux0:data/SonicCD", 0777);
+    sceIoMkdir("ux0:data/SonicCD/mods", 0777);
+#endif
 #if RETRO_USE_MOD_LOADER
     sprintf(modsPath, "%s", BASE_PATH);
 #endif
@@ -348,7 +366,7 @@ void InitUserdata()
 #if RETRO_PLATFORM == RETRO_WINDOWS
         ini.SetBool("Dev", "UseSteamDir", Engine.useSteamDir = false);
 #endif
-        ini.SetBool("Dev", "UseHQModes", Engine.useHQModes = true);
+        ini.SetBool("Dev", "UseHQModes", Engine.useHQModes = DEFAULT_HQMODES);
         sprintf(Engine.dataFile, "%s", "Data.rsdk");
         ini.SetString("Dev", "DataFile", Engine.dataFile);
 
@@ -364,8 +382,8 @@ void InitUserdata()
 
         ini.SetBool("Window", "FullScreen", Engine.startFullScreen = DEFAULT_FULLSCREEN);
         ini.SetBool("Window", "Borderless", Engine.borderless = false);
-        ini.SetBool("Window", "VSync", Engine.vsync = false);
-        ini.SetInteger("Window", "ScalingMode", Engine.scalingMode = 0);
+        ini.SetBool("Window", "VSync", Engine.vsync = DEFAULT_VSYNC);
+        ini.SetInteger("Window", "ScalingMode", Engine.scalingMode = DEFAULT_SCALINGMODE);
         ini.SetInteger("Window", "WindowScale", Engine.windowScale = 2);
         ini.SetInteger("Window", "ScreenWidth", SCREEN_XSIZE = DEFAULT_SCREEN_XSIZE);
         SCREEN_XSIZE_CONFIG = SCREEN_XSIZE;
@@ -459,7 +477,7 @@ void InitUserdata()
             Engine.useSteamDir = false;
 #endif
         if (!ini.GetBool("Dev", "UseHQModes", &Engine.useHQModes))
-            Engine.useHQModes = true;
+            Engine.useHQModes = DEFAULT_HQMODES;
 
         Engine.startList_Game  = Engine.startList;
         Engine.startStage_Game = Engine.startStage;
@@ -495,9 +513,9 @@ void InitUserdata()
         if (!ini.GetBool("Window", "Borderless", &Engine.borderless))
             Engine.borderless = false;
         if (!ini.GetBool("Window", "VSync", &Engine.vsync))
-            Engine.vsync = false;
+            Engine.vsync = DEFAULT_VSYNC;
         if (!ini.GetInteger("Window", "ScalingMode", &Engine.scalingMode))
-            Engine.scalingMode = 0;
+            Engine.scalingMode = DEFAULT_SCALINGMODE;
         if (!ini.GetInteger("Window", "WindowScale", &Engine.windowScale))
             Engine.windowScale = 2;
         if (!ini.GetInteger("Window", "ScreenWidth", &SCREEN_XSIZE))
@@ -626,6 +644,19 @@ void InitUserdata()
             RTRIGGER_DEADZONE = 0.3;
 #endif
     }
+
+#if RETRO_PLATFORM == RETRO_VITA
+    // Things a settings.ini copied from a PC could get wrong on the Vita.
+    Engine.vsync           = true;
+    Engine.refreshRate     = 60;
+    Engine.startFullScreen = true;
+    Engine.borderless      = false;
+    Engine.windowScale     = 1;
+    renderType             = RENDER_SW;
+    if (SCREEN_XSIZE < 320 || SCREEN_XSIZE > 426)
+        SCREEN_XSIZE = DEFAULT_SCREEN_XSIZE;
+    SCREEN_XSIZE_CONFIG = SCREEN_XSIZE;
+#endif
 
     // Loaded here so it can be disabled
 #if RETRO_PLATFORM == RETRO_WIN && _MSC_VER

@@ -156,7 +156,9 @@ int InitRenderDevice()
     Engine.window = SDL_CreateWindow(gameTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_XSIZE * Engine.windowScale,
                                      SCREEN_YSIZE * Engine.windowScale, SDL_WINDOW_ALLOW_HIGHDPI | flags);
 #if !RETRO_USING_OPENGL
-    Engine.renderer = SDL_CreateRenderer(Engine.window, -1, SDL_RENDERER_ACCELERATED);
+    Engine.renderer = SDL_CreateRenderer(Engine.window, -1, SDL_RENDERER_ACCELERATED | (Engine.vsync ? SDL_RENDERER_PRESENTVSYNC : 0));
+    if (!Engine.renderer) // No graphics chip that SDL can use? Then draw without one.
+        Engine.renderer = SDL_CreateRenderer(Engine.window, -1, SDL_RENDERER_SOFTWARE);
 #endif
 
     if (!Engine.window) {
@@ -174,9 +176,13 @@ int InitRenderDevice()
 
     SDL_RenderSetLogicalSize(Engine.renderer, SCREEN_XSIZE, SCREEN_YSIZE);
     SDL_SetRenderDrawBlendMode(Engine.renderer, SDL_BLENDMODE_BLEND);
+#if RETRO_USE_FASTSCREEN
+    if (!InitFastScreen())
+        return 0;
+#endif
 #endif
 
-#if !RETRO_USING_OPENGL
+#if !RETRO_USING_OPENGL && !RETRO_USE_FASTSCREEN
     Engine.screenBuffer = SDL_CreateTexture(Engine.renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, SCREEN_XSIZE, SCREEN_YSIZE);
 
     if (!Engine.screenBuffer) {
@@ -421,7 +427,9 @@ void FlipScreen()
 #endif
 
     if (renderType == RENDER_SW) {
-#if RETRO_USING_OPENGL
+#if RETRO_USE_FASTSCREEN
+        ShowFastScreen(dimAmount);
+#elif RETRO_USING_OPENGL
 
 #if !RETRO_USE_ORIGINAL_CODE
         if (dimAmount < 1.0 && stageMode != STAGEMODE_PAUSED)
@@ -1058,7 +1066,9 @@ void ReleaseRenderDevice()
 #endif
 
     if (renderType == RENDER_SW) {
-#if RETRO_USING_SDL2 && !RETRO_USING_OPENGL
+#if RETRO_USE_FASTSCREEN
+        ReleaseFastScreen();
+#elif RETRO_USING_SDL2 && !RETRO_USING_OPENGL
         SDL_DestroyTexture(Engine.screenBuffer);
         Engine.screenBuffer = NULL;
 #endif
@@ -4070,6 +4080,49 @@ void DrawVLineScrollLayer(int layerID)
     }
     // Not avaliable in HW Render mode
 }
+// 🟢 HOW IT WORKS: draws the tilted floor of the special stages (software drawing only). Every row is on its own, so
+// two CPU cores can share the job: half 0 takes the even rows and half 1 the odd ones.
+static TileLayer *floorLayer = NULL;
+static void DrawFloorRows(int half)
+{
+    TileLayer *layer = floorLayer;
+    int layerWidth   = layer->xsize << 7;
+    int layerHeight  = layer->ysize << 7;
+    int sinValue     = sinMLookupTable[layer->angle];
+    int cosValue     = cosMLookupTable[layer->angle];
+    int layerXPos    = layer->XPos >> 4;
+    int ZBuffer      = layer->ZPos >> 4;
+
+    for (int i = 4 + half; i < ((SCREEN_YSIZE / 2) - 8); i += 2) {
+        ushort *pixel   = &Engine.frameBuffer[((SCREEN_YSIZE / 2) + 8 + i) * GFX_LINESIZE];
+        ushort *palette = fullPalette[gfxLineBuffer[((SCREEN_YSIZE / 2) + 12) + ((i - 4) >> 1)]];
+        int depth       = layer->YPos / (i << 9);
+        int XBuffer     = depth * -cosValue >> 8;
+        int YBuffer     = sinValue * depth >> 8;
+        int XPos        = layerXPos + (3 * sinValue * depth >> 2) - XBuffer * SCREEN_CENTERX;
+        int YPos        = ZBuffer + (3 * cosValue * depth >> 2) - YBuffer * SCREEN_CENTERX;
+
+        for (int x = 0; x < GFX_LINESIZE; ++x, ++pixel, XPos += XBuffer, YPos += YBuffer) {
+            int tileX = XPos >> 12;
+            int tileY = YPos >> 12;
+            // As unsigned numbers, negative positions turn huge, so one check per side is enough.
+            if ((uint)tileX >= (uint)layerWidth || (uint)tileY >= (uint)layerHeight)
+                continue;
+            int chunk = tile3DFloorBuffer[(YPos >> 16 << 8) + (XPos >> 16)];
+            int inX   = tileX & 0xF;
+            int inY   = tileY & 0xF;
+            byte flip = tiles128x128.direction[chunk];
+            if (flip & FLIP_X)
+                inX = 0xF - inX;
+            if (flip & FLIP_Y)
+                inY = 0xF - inY;
+            byte color = tilesetGFXData[tiles128x128.gfxDataPos[chunk] + (inY << 4) + inX];
+            if (color)
+                *pixel = palette[color];
+        }
+    }
+}
+
 void Draw3DFloorLayer(int layerID)
 {
     TileLayer *layer = &stageLayouts[activeTileLayers[layerID]];
@@ -4077,50 +4130,16 @@ void Draw3DFloorLayer(int layerID)
         return;
 
     if (renderType == RENDER_SW) {
-        int layerWidth         = layer->xsize << 7;
-        int layerHeight        = layer->ysize << 7;
-        int layerYPos          = layer->YPos;
-        int layerZPos          = layer->ZPos;
-        int sinValue           = sinMLookupTable[layer->angle];
-        int cosValue           = cosMLookupTable[layer->angle];
-        byte *gfxLineBufferPtr = &gfxLineBuffer[((SCREEN_YSIZE / 2) + 12)];
-        ushort *frameBufferPtr = &Engine.frameBuffer[((SCREEN_YSIZE / 2) + 12) * GFX_LINESIZE];
-        int layerXPos          = layer->XPos >> 4;
-        int ZBuffer            = layerZPos >> 4;
-        for (int i = 4; i < ((SCREEN_YSIZE / 2) - 8); ++i) {
-            if (!(i & 1)) {
-                activePalette   = fullPalette[*gfxLineBufferPtr];
-                activePalette32 = fullPalette32[*gfxLineBufferPtr];
-                gfxLineBufferPtr++;
-            }
-            int XBuffer    = layerYPos / (i << 9) * -cosValue >> 8;
-            int YBuffer    = sinValue * (layerYPos / (i << 9)) >> 8;
-            int XPos       = layerXPos + (3 * sinValue * (layerYPos / (i << 9)) >> 2) - XBuffer * SCREEN_CENTERX;
-            int YPos       = ZBuffer + (3 * cosValue * (layerYPos / (i << 9)) >> 2) - YBuffer * SCREEN_CENTERX;
-            int lineBuffer = 0;
-            while (lineBuffer < GFX_LINESIZE) {
-                int tileX = XPos >> 12;
-                int tileY = YPos >> 12;
-                if (tileX > -1 && tileX < layerWidth && tileY > -1 && tileY < layerHeight) {
-                    int chunk       = tile3DFloorBuffer[(YPos >> 16 << 8) + (XPos >> 16)];
-                    byte *tilePixel = &tilesetGFXData[tiles128x128.gfxDataPos[chunk]];
-                    switch (tiles128x128.direction[chunk]) {
-                        case FLIP_NONE: tilePixel += 16 * (tileY & 0xF) + (tileX & 0xF); break;
-                        case FLIP_X: tilePixel += 16 * (tileY & 0xF) + 15 - (tileX & 0xF); break;
-                        case FLIP_Y: tilePixel += (tileX & 0xF) + SCREEN_YSIZE - 16 * (tileY & 0xF); break;
-                        case FLIP_XY: tilePixel += 15 - (tileX & 0xF) + SCREEN_YSIZE - 16 * (tileY & 0xF); break;
-                        default: break;
-                    }
-
-                    if (*tilePixel > 0)
-                        *frameBufferPtr = activePalette[*tilePixel];
-                }
-                ++frameBufferPtr;
-                ++lineBuffer;
-                XPos += XBuffer;
-                YPos += YBuffer;
-            }
-        }
+        floorLayer = layer;
+#if RETRO_USING_SDL2 && !RETRO_USING_OPENGL
+        RunOnTwoCores(DrawFloorRows);
+#else
+        DrawFloorRows(0);
+        DrawFloorRows(1);
+#endif
+        // The rest of the frame carries on with the palette of the last row.
+        activePalette   = fullPalette[gfxLineBuffer[((SCREEN_YSIZE / 2) + 12) + (((SCREEN_YSIZE / 2) - 13) >> 1)]];
+        activePalette32 = fullPalette32[gfxLineBuffer[((SCREEN_YSIZE / 2) + 12) + (((SCREEN_YSIZE / 2) - 13) >> 1)]];
     }
     else if (renderType == RENDER_HW) {
         int tileOffset, tileX, tileY, tileSinBlock, tileCosBlock;

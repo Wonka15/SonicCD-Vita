@@ -10,9 +10,17 @@ void PrintLog(const char *msg, ...)
         // make the full string
         va_list args;
         va_start(args, msg);
+#if RETRO_PLATFORM == RETRO_VITA
+        vsnprintf(buffer, sizeof(buffer) - 1, msg, args);
+        va_end(args);
+        buffer[sizeof(buffer) - 2] = 0;
+        printf("%s\n", buffer);
+        strcat(buffer, "\n");
+#else
         vsprintf(buffer, msg, args);
         printf("%s\n", buffer);
         sprintf(buffer, "%s\n", buffer);
+#endif
 
         if (engineDebugMode) {
             char pathBuffer[0x100];
@@ -35,11 +43,21 @@ void PrintLog(const char *msg, ...)
 #else
             sprintf(pathBuffer, BASE_PATH "log.txt");
 #endif
+#if RETRO_PLATFORM == RETRO_VITA
+            static FILE *logFile = NULL;
+            if (!logFile)
+                logFile = fopen(pathBuffer, "a");
+            if (logFile) {
+                fputs(buffer, logFile);
+                fflush(logFile);
+            }
+#else
             FileIO *file = fOpen(pathBuffer, "a");
             if (file) {
                 fWrite(&buffer, 1, StrLength(buffer), file);
                 fClose(file);
             }
+#endif
         }
     }
 }

@@ -63,6 +63,16 @@ bool ProcessEvents()
                 break;
             case SDL_APP_WILLENTERFOREGROUND: Engine.hasFocus = true; break;
             case SDL_APP_TERMINATING: Engine.gameMode = ENGINE_EXITGAME; return false;
+#if RETRO_USE_FASTSCREEN
+            // Hold L and press SELECT for the speed counter.
+            case SDL_CONTROLLERBUTTONDOWN:
+                if (Engine.sdlEvents.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) {
+                    SDL_GameController *pad = SDL_GameControllerFromInstanceID(Engine.sdlEvents.cbutton.which);
+                    if (pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER))
+                        showSpeed = !showSpeed;
+                }
+                break;
+#endif
 
 #endif
 
@@ -502,7 +512,9 @@ void RetroEngine::Run()
             }
         }
 
+        SpeedBegin(SPEED_SHOW);
         FlipScreen();
+        SpeedEnd(SPEED_SHOW);
 
 #if RETRO_USING_OPENGL && RETRO_USING_SDL2
         SDL_GL_SwapWindow(Engine.window);

@@ -39,8 +39,10 @@ namespace fs = std::filesystem;
 
 fs::path ResolvePath(fs::path given)
 {
+#if RETRO_PLATFORM != RETRO_VITA
     if (given.is_relative())
         given = fs::current_path() / given; // thanks for the weird syntax!
+#endif
 
     for (auto &p : fs::directory_iterator{ given.parent_path() }) {
         char pbuf[0x100];
@@ -56,6 +58,19 @@ fs::path ResolvePath(fs::path given)
         }
     }
     return given; // might work might not!
+}
+
+static int FindModFolderToken(const char *path, const char *token, const std::string &modDir)
+{
+#if RETRO_PLATFORM == RETRO_VITA
+    int skip = (int)modDir.length();
+    if (skip > StrLength(path) || strncmp(path, modDir.c_str(), skip))
+        skip = 0;
+    int pos = FindStringToken(path + skip, token, 1);
+    return pos >= 0 ? pos + skip : -1;
+#else
+    return FindStringToken(path, token, 1);
+#endif
 }
 
 void InitMods()
@@ -253,7 +268,7 @@ void ScanModFolder(ModInfo *info)
                     };
                     int tokenPos = -1;
                     for (int i = 0; i < 4; ++i) {
-                        tokenPos = FindStringToken(modBuf, folderTest[i], 1);
+                        tokenPos = FindModFolderToken(modBuf, folderTest[i], modDir);
                         if (tokenPos >= 0)
                             break;
                     }
@@ -301,7 +316,7 @@ void ScanModFolder(ModInfo *info)
                     };
                     int tokenPos = -1;
                     for (int i = 0; i < 4; ++i) {
-                        tokenPos = FindStringToken(modBuf, folderTest[i], 1);
+                        tokenPos = FindModFolderToken(modBuf, folderTest[i], modDir);
                         if (tokenPos >= 0)
                             break;
                     }
@@ -349,7 +364,7 @@ void ScanModFolder(ModInfo *info)
                     };
                     int tokenPos = -1;
                     for (int i = 0; i < 4; ++i) {
-                        tokenPos = FindStringToken(modBuf, folderTest[i], 1);
+                        tokenPos = FindModFolderToken(modBuf, folderTest[i], modDir);
                         if (tokenPos >= 0)
                             break;
                     }
