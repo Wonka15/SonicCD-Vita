@@ -1,3 +1,83 @@
+# Sonic CD for PS Vita, without OpenGL
+
+A PS Vita version of the [Sonic CD (2011) engine decompilation](https://github.com/RSDKModding/RSDKv3-Decompilation).
+It doesn't use OpenGL or vitaGL, so you don't need `libshacccg.suprx`. The CPU draws the picture, and SDL2 puts it on
+the screen through GXM, the Vita's own graphics system.
+
+> [!IMPORTANT]
+> **No game files are included.** You need your own copy of Sonic CD. This is a free fan project, not made or approved
+> by Sega. It can't be sold.
+
+> [!NOTE]
+> This port was made with AI help (Claude). It is new and has **not been confirmed on a real Vita yet**. Reports are welcome.
+
+## Install
+
+1. Install `SonicCD.vpk` with VitaShell. Get it from the newest **PS Vita (no OpenGL)** run under
+   [Actions](../../actions/workflows/vita.yml).
+2. Open the game once. It makes its folder and tells you what is missing.
+3. Copy `Data.rsdk` from your own copy of the game to `ux0:data/SonicCD/Data.rsdk`.
+   [How to find that file](https://rsdkmodding.com/Guides/Games/SonicCD/Datapack/)
+4. For the movies, copy the `videos` folder from the original Steam release to `ux0:data/SonicCD/videos`. This is optional.
+
+## Controls
+
+| Button | Does |
+| --- | --- |
+| D-pad or left stick | Move |
+| Cross, Circle, Square | Jump |
+| Start | Pause |
+| Hold L, press Select | Speed counter |
+
+## Is it running at 60?
+
+Hold **L** and press **Select**. Green means 60 frames a second. All three parts together must stay under 16.6:
+
+| Line | What it measures, in thousandths of a second |
+| --- | --- |
+| GAME | Sonic, enemies and rules |
+| DRAW | The CPU drawing the picture |
+| SHOW | Copying it to the screen, plus waiting for the screen. High is fine here when FPS is green |
+| WORST | The slowest frame of the last half second |
+
+With `EngineDebugMode=true` in `ux0:data/SonicCD/settings.ini`, the same numbers go to `ux0:data/SonicCD/log.txt`.
+
+## Settings
+
+In `ux0:data/SonicCD/settings.ini`: `ScalingMode` is `2` for sharp (default), `0` for exact dots, `1` for whole steps
+with a border, `3` for smooth. Mods go in `ux0:data/SonicCD/mods`, the same way as on PC.
+
+## Where things are
+
+| File | What it does |
+| --- | --- |
+| `RSDKv3/FastScreen.cpp` | Shows the picture through GXM, the speed counter, and the second CPU core |
+| `RSDKv3/Drawing.cpp` | Draws the picture. `DrawFloorRows` is the special stage floor, shared by two cores |
+| `RSDKv3/main.cpp` | Vita startup: memory, full 444 MHz speed, the missing file message |
+| `RSDKv3.vita/` | Build file and home screen pictures (our own art) |
+
+Build it: install [VitaSDK](https://vitasdk.org) with the packages `sdl2 libogg libvorbis libtheora`, then
+
+```
+git submodule update --init dependencies/all/tinyxml2
+cd RSDKv3.vita && cmake -B build && cmake --build build
+```
+
+## Credits
+
+- **Christian "Taxman" Whitehead**: the original Retro Engine and the 2011 version of Sonic CD.
+- **Rubberduckycooly** and **st×tic**: the decompilation this is built on. See [LICENSE.md](LICENSE.md).
+- **PupueStudios / fr3dsp**, [Sonic CD Vita Redux](https://github.com/PupueStudios/SCD-Vita-Redux): the background
+  music loading and several Vita fixes in `Audio`, `Reader`, `Debug` and `ModAPI`.
+- **Xeeynamo** and **SonicMastr**: the first Vita ports of this engine.
+- Sonic and Sonic CD belong to Sega.
+
+Shared builds must keep `RETRO_DISABLE_PLUS` on, as the license asks.
+
+---
+
+# The original readme
+
 ![](header.png?raw=true)
 
 A complete decompilation of Retro Engine v3.
