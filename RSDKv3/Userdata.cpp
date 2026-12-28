@@ -649,7 +649,7 @@ void InitUserdata()
     // Things a settings.ini copied from a PC could get wrong on the Vita.
     Engine.vsync           = true;
     Engine.refreshRate     = 60;
-    Engine.startFullScreen = true;
+    Engine.startFullScreen = false; // The window already fills the screen.
     Engine.borderless      = false;
     Engine.windowScale     = 1;
     renderType             = RENDER_SW;

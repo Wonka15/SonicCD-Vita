@@ -33,11 +33,15 @@ bool InitFastScreen()
         SDL_SetTextureScaleMode(frames[i], SDL_ScaleModeNearest);
     }
 
-    sharpTarget = SDL_CreateTexture(Engine.renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_TARGET, SCREEN_XSIZE * 2, SCREEN_YSIZE * 2);
+    sharpTarget = SDL_CreateTexture(Engine.renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, SCREEN_XSIZE * 2, SCREEN_YSIZE * 2);
     if (sharpTarget) {
         SDL_SetTextureBlendMode(sharpTarget, SDL_BLENDMODE_NONE);
         SDL_SetTextureScaleMode(sharpTarget, SDL_ScaleModeLinear);
     }
+
+    // 🔴 DEBUG: SDL 2.32 forgets that GXM can wait for the screen, and adds a second, guessed wait of its own. That
+    // makes the frame rate uneven. Asking again here turns the guess off.
+    SDL_RenderSetVSync(Engine.renderer, Engine.vsync ? 1 : 0);
 
     SDL_RenderSetLogicalSize(Engine.renderer, 0, 0); // We work out every position ourselves.
     return true;

@@ -87,8 +87,10 @@ int main(int argc, char *argv[])
 
     Engine.Init();
 #if RETRO_PLATFORM == RETRO_VITA
-    if (!Engine.running)
+    if (!Engine.running) {
         VitaShowMissingData();
+        sceKernelExitProcess(0);
+    }
 #endif
     Engine.Run();
 

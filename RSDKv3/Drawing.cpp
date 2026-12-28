@@ -153,8 +153,13 @@ int InitRenderDevice()
     viewOffsetX    = 0;
     viewOffsetY    = 0;
 
+#if RETRO_PLATFORM == RETRO_VITA
+    // 🔴 DEBUG: SDL uses the window's size as the size of the screen, so on the Vita it has to be the real one.
+    Engine.window = SDL_CreateWindow(gameTitle, 0, 0, 960, 544, SDL_WINDOW_SHOWN);
+#else
     Engine.window = SDL_CreateWindow(gameTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_XSIZE * Engine.windowScale,
                                      SCREEN_YSIZE * Engine.windowScale, SDL_WINDOW_ALLOW_HIGHDPI | flags);
+#endif
 #if !RETRO_USING_OPENGL
     Engine.renderer = SDL_CreateRenderer(Engine.window, -1, SDL_RENDERER_ACCELERATED | (Engine.vsync ? SDL_RENDERER_PRESENTVSYNC : 0));
     if (!Engine.renderer) // No graphics chip that SDL can use? Then draw without one.

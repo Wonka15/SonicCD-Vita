@@ -38,6 +38,7 @@ jobs:
           unzip -l SonicCD.vpk
           if unzip -l SonicCD.vpk | grep -iE "\.rsdk|\.ogv|\.ogg|\.wav|Data/"; then echo "Game files must not be in here"; exit 1; fi
           if arm-vita-eabi-nm -C SonicCD | grep -iE " (vgl[A-Z]|gl(Begin|Bind|Draw|Clear|Tex|Create|Gen)[A-Z]?|shark_|sceShaccCg)"; then echo "OpenGL got in"; exit 1; fi
+          arm-vita-eabi-readelf -lW SonicCD | head -30
           arm-vita-eabi-nm -C SonicCD | grep -E "ShowFastScreen|VITA_GXM_RenderPresent"
           sha256sum SonicCD.vpk
       - uses: actions/upload-artifact@v4
