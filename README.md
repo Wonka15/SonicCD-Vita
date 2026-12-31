@@ -13,8 +13,15 @@ the screen through GXM, the Vita's own graphics system.
 
 ## Install
 
-1. Install `SonicCD.vpk` with VitaShell. Get it from the newest **PS Vita (no OpenGL)** run under
-   [Actions](../../actions/workflows/vita.yml).
+1. Download the latest **SonicCD-vpk** build:
+   - Open [PS Vita build actions](https://github.com/Wonka15/SonicCD-Vita/actions/workflows/vita.yml).
+   - Select the newest successful **PS Vita (no OpenGL)** workflow run.
+   - Scroll to **Artifacts** and download **SonicCD-vpk**.
+   - Extract the ZIP archive; inside is `SonicCD.vpk`.
+   - Transfer `SonicCD.vpk` to your Vita and install it with VitaShell.
+
+> [!NOTE]
+> The GitHub **Releases** page does not currently contain a published VPK. Until a release is published, use the Actions artifact steps above.
 2. Open the game once. It makes its folder and tells you what is missing.
 3. Copy `Data.rsdk` from your own copy of the game to `ux0:data/SonicCD/Data.rsdk`.
    [How to find that file](https://rsdkmodding.com/Guides/Games/SonicCD/Datapack/)
